@@ -139,3 +139,62 @@ test "render_report: 报告文本包含计数与标记位置" {
     "    - 原始文件第 2 行，第 2 列（signup_date）：\"待定\"\n",
   )
 }
+
+///|
+test "clean_csv: 边界——全是空行时输出为空且计数正确" {
+  let result = @mooncsv.clean_csv("\n\n,,\n   \n")
+  assert_eq(result.csv, "")
+  assert_eq(result.report.rows_in, 0)
+  assert_eq(result.report.rows_out, 0)
+  assert_eq(result.report.empty_rows_removed, 4)
+  assert_eq(result.report.flagged.length(), 0)
+}
+
+///|
+test "clean_csv: 边界——只有表头加空行" {
+  let result = @mooncsv.clean_csv("a,b\n\n,,\n")
+  assert_eq(result.csv, "a,b\n")
+  assert_eq(result.report.rows_in, 2)
+  assert_eq(result.report.rows_out, 0)
+  assert_eq(result.report.empty_rows_removed, 2)
+}
+
+///|
+test "clean_csv: 边界——单列数据去空白与去重" {
+  let result = @mooncsv.clean_csv("name\n Alice \nBob\nAlice\n\n")
+  assert_eq(result.csv, "name\nAlice\nBob\n")
+  assert_eq(result.report.rows_in, 4)
+  assert_eq(result.report.rows_out, 2)
+  assert_eq(result.report.duplicates_removed, 1)
+  assert_eq(result.report.empty_rows_removed, 1)
+}
+
+///|
+test "clean_csv: 边界——单列日期列统一与标记" {
+  let result = @mooncsv.clean_csv("signup_date\n2026/01/02\n待定\n")
+  assert_eq(result.csv, "signup_date\n2026-01-02\n待定\n")
+  assert_eq(result.report.dates_normalized, 1)
+  assert_eq(result.report.flagged.length(), 1)
+  assert_eq(result.report.flagged[0].row, 3)
+  assert_eq(result.report.flagged[0].column, 1)
+}
+
+///|
+test "clean_csv: 边界——表头前有空行时标记行号仍指回原始文件" {
+  let result = @mooncsv.clean_csv("\n\nid,signup_date\n1,待定\n")
+  assert_eq(result.csv, "id,signup_date\n1,待定\n")
+  assert_eq(result.report.empty_rows_removed, 2)
+  assert_eq(result.report.rows_in, 1)
+  assert_eq(result.report.flagged.length(), 1)
+  assert_eq(result.report.flagged[0].row, 4)
+}
+
+///|
+test "parse_csv: 边界——空字符串与单个逗号" {
+  assert_eq(@mooncsv.parse_csv("").length(), 0)
+  let rows = @mooncsv.parse_csv(",")
+  assert_eq(rows.length(), 1)
+  assert_eq(rows[0].length(), 2)
+  assert_eq(rows[0][0], "")
+  assert_eq(rows[0][1], "")
+}
