@@ -1,0 +1,10 @@
+order_id,customer,order_date,amount,status
+A1001,"Zhang, San",2026/01/02 13:45,199.00,paid
+A1002,Li Si,03-01-2026, 59.90 ,paid
+
+A1001,"Zhang, San",2026-01-02 13:45,199.00,paid
+A1003,Wang Wu,20260104,320,shipped
+A1004,Zhao Liu,2026/02/30,88,pending
+A1005,Sun Qi,待确认,150,pending
+,, , ,
+A1006,Zhou Ba,2026.01.05 09:30,76.5,paid

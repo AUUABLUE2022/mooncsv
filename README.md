@@ -51,6 +51,11 @@ moon test
 演示样本与 `samples/messy.csv` 相同：10 行脏数据清洗为 7 行，
 删空行 2、删重复 1、4 个日期统一为 ISO、2 个问题日期被标记保留。
 
+第二份示例 `samples/orders.csv`（订单数据，含日期时间与
+写法不同但内容相同的重复订单）的期望清洗结果在
+`samples/orders.expected.csv`，测试会直接读这两个文件校验，
+示例与实现不一致时测试失败。
+
 ## API
 
 ```moonbit

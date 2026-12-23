@@ -335,3 +335,21 @@ test "render_report_markdown: 无标记时不输出清单表，竖线被转义" 
     "| 2 | 2 | signup_date | a\\|b |\n",
   )
 }
+
+///|
+async test "samples/orders.csv: 清洗输出与期望文件一致" {
+  // 直接读仓库里的示例文件校验，示例与实现不一致时测试会失败，
+  // 避免文档示例悄悄过期。路径相对于项目根目录。
+  let input = @fs.read_text("samples/orders.csv")
+  let expected = @fs.read_text("samples/orders.expected.csv")
+  let result = @mooncsv.clean_csv(input)
+  assert_eq(result.csv, expected)
+  assert_eq(result.report.rows_in, 9)
+  assert_eq(result.report.rows_out, 6)
+  assert_eq(result.report.empty_rows_removed, 2)
+  assert_eq(result.report.duplicates_removed, 1)
+  assert_eq(result.report.dates_normalized, 4)
+  assert_eq(result.report.flagged.length(), 2)
+  assert_eq(result.report.flagged[0].value, "2026/02/30")
+  assert_eq(result.report.flagged[1].value, "待确认")
+}
