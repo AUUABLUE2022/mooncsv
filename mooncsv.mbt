@@ -572,9 +572,10 @@ pub fn clean_csv(input : String, has_header~ : Bool = true) -> CleanResult {
       }
     }
   }
-  // 去重：以清洗后的整行内容为键。行数不大时线性查找足够，
-  // 也避免引入哈希表的不可解释性；大数据量优化见 README 路线图。
-  let seen : Array[String] = []
+  // 去重：以清洗后的整行内容为键，用哈希集合判重，整体 O(n)。
+  // 集合只用来回答「见过没有」，输出仍按输入顺序逐行保留首次出现，
+  // 所以语义与顺序和线性查找版完全一致，只是大数据量时快得多。
+  let seen : @hashset.HashSet[String] = HashSet([], capacity=rows.length())
   let kept : Array[Row] = []
   let mut duplicates_removed = 0
   for row in rows {
@@ -582,7 +583,7 @@ pub fn clean_csv(input : String, has_header~ : Bool = true) -> CleanResult {
     if seen.contains(key) {
       duplicates_removed += 1
     } else {
-      seen.push(key)
+      seen.insert(key)
       kept.push(row)
     }
   }

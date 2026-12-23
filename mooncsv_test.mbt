@@ -353,3 +353,25 @@ async test "samples/orders.csv: 清洗输出与期望文件一致" {
   assert_eq(result.report.flagged[0].value, "2026/02/30")
   assert_eq(result.report.flagged[1].value, "待确认")
 }
+
+///|
+test "clean_csv: 大量行去重保持顺序与计数" {
+  // 1000 行唯一数据 + 同样 1000 行重复，验证哈希去重在量大时
+  // 仍保持首次出现顺序、计数准确
+  let sb = StringBuilder()
+  sb.write_string("id,signup_date\n")
+  for i in 0..<1000 {
+    sb.write_string("\{i},2026/01/02\n")
+  }
+  for i in 0..<1000 {
+    sb.write_string("\{i},2026-01-02\n")
+  }
+  let result = @mooncsv.clean_csv(sb.to_string())
+  assert_eq(result.report.rows_in, 2000)
+  assert_eq(result.report.rows_out, 1000)
+  assert_eq(result.report.duplicates_removed, 1000)
+  let rows = @mooncsv.parse_csv(result.csv)
+  assert_eq(rows.length(), 1001)
+  assert_eq(rows[1][0], "0")
+  assert_eq(rows[1000][0], "999")
+}

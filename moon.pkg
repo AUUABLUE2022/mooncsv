@@ -1,4 +1,8 @@
 import {
+  "moonbitlang/core/hashset",
+}
+
+import {
   "moonbitlang/core/async",
   "moonbitlang/core/async/fs",
 } for "test"
