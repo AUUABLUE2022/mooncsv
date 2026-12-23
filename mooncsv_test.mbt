@@ -198,3 +198,47 @@ test "parse_csv: 边界——空字符串与单个逗号" {
   assert_eq(rows[0][0], "")
   assert_eq(rows[0][1], "")
 }
+
+///|
+test "normalize_date: 日期时间统一为 ISO 日期加时间" {
+  assert_eq(
+    @mooncsv.normalize_date("2026/01/02 13:45"),
+    Some("2026-01-02 13:45"),
+  )
+  assert_eq(
+    @mooncsv.normalize_date("2026-01-02 9:05"),
+    Some("2026-01-02 09:05"),
+  )
+  assert_eq(
+    @mooncsv.normalize_date("02-01-2026 23:59:58"),
+    Some("2026-01-02 23:59:58"),
+  )
+  assert_eq(
+    @mooncsv.normalize_date("20260102 00:00"),
+    Some("2026-01-02 00:00"),
+  )
+}
+
+///|
+test "normalize_date: 时间不合法时整体返回 None" {
+  assert_eq(@mooncsv.normalize_date("2026/01/02 24:00"), None)
+  assert_eq(@mooncsv.normalize_date("2026/01/02 13:60"), None)
+  assert_eq(@mooncsv.normalize_date("2026/01/02 13:45:61"), None)
+  assert_eq(@mooncsv.normalize_date("2026/02/30 13:45"), None)
+  assert_eq(@mooncsv.normalize_date("2026/01/02 下午"), None)
+}
+
+///|
+test "clean_csv: 日期时间列清洗与坏时间标记" {
+  let input = "id,created_at\n" +
+    "1,2026/01/02 13:45\n" +
+    "2,2026-01-03 25:00\n"
+  let result = @mooncsv.clean_csv(input)
+  assert_eq(
+    result.csv,
+    "id,created_at\n1,2026-01-02 13:45\n2,2026-01-03 25:00\n",
+  )
+  assert_eq(result.report.dates_normalized, 1)
+  assert_eq(result.report.flagged.length(), 1)
+  assert_eq(result.report.flagged[0].value, "2026-01-03 25:00")
+}

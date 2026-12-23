@@ -337,11 +337,29 @@ fn split_by(s : String, sep : Char) -> Array[String] {
 /// 把常见日期写法统一为 ISO 格式 YYYY-MM-DD；解析不了返回 None。
 /// 支持：YYYY/MM/DD、YYYY.MM.DD、YYYY-MM-DD（已是 ISO）、
 /// DD-MM-YYYY、YYYYMMDD。月份和日期允许一位数（如 2026/1/2）。
+/// 也支持带时间的写法：日期后跟空格与 HH:mm（或 HH:mm:ss），
+/// 如 "2026/01/02 13:45" 统一为 "2026-01-02 13:45"；
+/// 时间部分做范围校验（时 0-23、分/秒 0-59），不合法整体返回 None。
 /// 不支持 DD/MM/YYYY 这类与 MM/DD/YYYY 无法区分的写法——
 /// 猜错比标记更糟，这类值会进 flagged 报告交给人判断。
 /// 日期合法性会校验，包括闰年（如 2023/02/29 不合法）。
 pub fn normalize_date(raw : String) -> String? {
   let s = trim(raw)
+  // 带时间的写法：空格分隔日期与时间两部分，分别校验后拼回
+  let space_parts : Array[String] = []
+  for part in split_by(s, ' ') {
+    if part != "" {
+      space_parts.push(part)
+    }
+  }
+  if space_parts.length() == 2 {
+    match (normalize_date(space_parts[0]), normalize_time(space_parts[1])) {
+      (Some(date), Some(time)) => return Some("\{date} \{time}")
+      _ => return None
+    }
+  } else if space_parts.length() > 2 {
+    return None
+  }
   let chars = chars_of(s)
   // YYYYMMDD：恰好 8 位数字
   if chars.length() == 8 {
@@ -390,6 +408,32 @@ pub fn normalize_date(raw : String) -> String? {
     }
   }
   None
+}
+
+///|
+/// 校验并统一时间部分：HH:mm 或 HH:mm:ss，时/分/秒补零到两位。
+/// 小时允许一位数（如 9:05）；范围不合法返回 None。
+fn normalize_time(raw : String) -> String? {
+  let parts = split_by(raw, ':')
+  if parts.length() != 2 && parts.length() != 3 {
+    return None
+  }
+  let hour = parse_uint(parts[0])
+  let minute = parse_uint(parts[1])
+  let second = if parts.length() == 3 { parse_uint(parts[2]) } else { Some(0) }
+  match (hour, minute, second) {
+    (Some(h), Some(m), Some(sec)) =>
+      if h <= 23 && m <= 59 && sec <= 59 {
+        if parts.length() == 3 {
+          Some("\{pad2(h)}:\{pad2(m)}:\{pad2(sec)}")
+        } else {
+          Some("\{pad2(h)}:\{pad2(m)}")
+        }
+      } else {
+        None
+      }
+    _ => None
+  }
 }
 
 ///|
