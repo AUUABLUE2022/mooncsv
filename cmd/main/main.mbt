@@ -34,16 +34,18 @@ async fn main {
 /// 内置脏数据样本：无参数运行时用它演示。
 /// 同一份样本也存放在 samples/messy.csv，方便对照两种运行方式。
 fn builtin_sample() -> String {
-  #|id,name,signup_date,city,note
-  #|1,"Li, Wei",2026/01/02, Shenzhen ,first user
-  #|2,Alice Chen,03-01-2026,Beijing,
-  #|
-  #|3,Bob,2026.01.04,Shanghai,"said ""hi"""
-  #|1,"Li, Wei",2026-01-02,Shenzhen,first user
-  #|4,Carol,20260105,Guangzhou,vip
-  #|5,Dave,2026/02/30,Hangzhou,bad date
-  #|6,Erin,待定,Chengdu,pending
-  #|,, , ,
-  #|7,Frank,2026-01-06,Nanjing,already iso
-  #|
+  let sample =
+    #|id,name,signup_date,city,note
+    #|1,"Li, Wei",2026/01/02, Shenzhen ,first user
+    #|2,Alice Chen,03-01-2026,Beijing,
+    #|
+    #|3,Bob,2026.01.04,Shanghai,"said ""hi"""
+    #|1,"Li, Wei",2026-01-02,Shenzhen,first user
+    #|4,Carol,20260105,Guangzhou,vip
+    #|5,Dave,2026/02/30,Hangzhou,bad date
+    #|6,Erin,待定,Chengdu,pending
+    #|,, , ,
+    #|7,Frank,2026-01-06,Nanjing,already iso
+    #|
+  sample
 }

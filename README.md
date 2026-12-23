@@ -16,7 +16,8 @@
 
 - 解析 CSV：引号字段内含逗号/换行、双写引号 `""`、CRLF/LF、UTF-8 BOM
 - 删除整行空白的行；每个单元格去掉首尾空白
-- 删除完全重复的行（在日期统一之后判定，写法不同但内容相同的行也算重复）
+- 删除完全重复的行（在日期统一之后判定，写法不同但内容相同的行也算重复；
+  哈希集合判重，整体 O(n)，保持首次出现顺序）
 - 日期列统一为 ISO 格式 `YYYY-MM-DD`，支持
   `YYYY/MM/DD`、`YYYY.MM.DD`、`DD-MM-YYYY`、`YYYYMMDD`、`YYYY-MM-DD`
   （含闰年等合法性校验）；带时间的 `YYYY/MM/DD HH:mm`、
@@ -106,6 +107,10 @@ let iso = @mooncsv.normalize_date("03-01-2026") // Some("2026-01-03")
 - [ ] 数字列规范化（千分位、货币符号、百分号）
 - [ ] 编译为 wasm / JS 目标，在浏览器里直接清洗
 
+## 更新日志
+
+见 [CHANGELOG.md](CHANGELOG.md)。
+
 ## AI 辅助披露
 
 本项目参加 MoonBit 线上开源黑客松。开发过程中使用了 AI 编程助手
@@ -118,10 +123,12 @@ let iso = @mooncsv.normalize_date("03-01-2026") // Some("2026-01-03")
 MoonCSV is a small, explainable CSV cleaning library written in MoonBit,
 built for the MoonBit online open-source hackathon. It parses quoted CSV,
 removes empty and duplicate rows, trims whitespace, normalizes mixed date
-formats (`YYYY/MM/DD`, `DD-MM-YYYY`, `YYYY.MM.DD`, `YYYYMMDD`) to ISO
-`YYYY-MM-DD`, and flags unparseable dates in a change report instead of
-silently deleting them. Zero dependencies; `moon run cmd/main` for the demo,
-`moon test` for the test suite. AI assistance was used during development
+formats (`YYYY/MM/DD`, `DD-MM-YYYY`, `YYYY.MM.DD`, `YYYYMMDD`, plus
+datetimes like `YYYY/MM/DD HH:mm`) to ISO, supports a no-header mode,
+renders the change report as text or Markdown, and flags unparseable
+dates in the report instead of silently deleting them. Zero third-party
+dependencies; `moon run cmd/main -- samples/orders.csv` to clean a file,
+`moon test` for the test suite (32 tests). AI assistance was used during development
 (see disclosure above); design decisions and final quality are the
 entrant's responsibility.
 
