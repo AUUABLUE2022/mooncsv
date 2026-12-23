@@ -1,5 +1,7 @@
 import {
   "mooncsv/mooncsv",
+  "moonbitlang/core/env",
+  "moonbitlang/core/async/fs",
 }
 
 pkgtype(kind: "executable")
