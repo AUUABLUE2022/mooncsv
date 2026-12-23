@@ -659,3 +659,48 @@ pub fn render_report(report : Report) -> String {
   }
   sb.to_string()
 }
+
+///|
+/// 把报告渲染成 Markdown（计数表 + 标记清单表），
+/// 方便贴进文档、工单或 PR 描述。数据与 render_report 同源。
+/// 单元格里的竖线会被转义，避免破坏表格结构。
+pub fn render_report_markdown(report : Report) -> String {
+  let sb = StringBuilder()
+  sb.write_string("## 清洗报告\n\n")
+  sb.write_string("| 指标 | 数量 |\n")
+  sb.write_string("| --- | ---: |\n")
+  sb.write_string("| 输入数据行 | \{report.rows_in} |\n")
+  sb.write_string("| 输出数据行 | \{report.rows_out} |\n")
+  sb.write_string("| 删除空行 | \{report.empty_rows_removed} |\n")
+  sb.write_string("| 删除重复行 | \{report.duplicates_removed} |\n")
+  sb.write_string("| 日期统一为 ISO（单元格） | \{report.dates_normalized} |\n")
+  sb.write_string(
+    "| 标记的问题日期（原样保留） | \{report.flagged.length()} |\n",
+  )
+  if report.flagged.length() > 0 {
+    sb.write_string("\n### 标记的问题日期\n\n")
+    sb.write_string("| 原始行 | 列 | 列名 | 原值 |\n")
+    sb.write_string("| ---: | ---: | --- | --- |\n")
+    for cell in report.flagged {
+      sb.write_string(
+        "| \{cell.row} | \{cell.column} | \{escape_markdown_cell(cell.column_name)} | \{escape_markdown_cell(cell.value)} |\n",
+      )
+    }
+  }
+  sb.to_string()
+}
+
+///|
+fn escape_markdown_cell(s : String) -> String {
+  let sb = StringBuilder()
+  for c in s {
+    if c == '|' {
+      sb.write_string("\\|")
+    } else if c == '\n' {
+      sb.write_string("<br>")
+    } else {
+      sb.write_char(c)
+    }
+  }
+  sb.to_string()
+}

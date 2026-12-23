@@ -26,7 +26,8 @@
 - 无表头模式：`clean_csv(text, has_header=false)` 时第一行也当数据，
   日期列靠多数可解析判定，标记报告列名用「列1、列2……」
 - 改动报告：输入/输出行数、删空行数、删重复数、日期统一数，
-  以及每个问题日期在原始文件中的行列位置
+  以及每个问题日期在原始文件中的行列位置；
+  可渲染为纯文本或 Markdown（计数表 + 标记清单表）
 
 ## 快速开始
 
@@ -59,6 +60,8 @@ let result = @mooncsv.clean_csv(csv_text)
 let result2 = @mooncsv.clean_csv(csv_text, has_header=false)
 println(result.csv)
 println(@mooncsv.render_report(result.report))
+// 贴进文档/工单时用 Markdown 版
+println(@mooncsv.render_report_markdown(result.report))
 
 // 也可以单独使用各部件
 let rows = @mooncsv.parse_csv(csv_text)   // 文本 -> 行列数组

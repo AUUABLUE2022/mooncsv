@@ -275,3 +275,63 @@ test "clean_csv: 无表头模式空输入与只有一行" {
   assert_eq(one.report.rows_in, 1)
   assert_eq(one.report.rows_out, 1)
 }
+
+///|
+test "render_report_markdown: 计数表与标记清单表" {
+  let input = "id,signup_date\n1,2026/01/02\n2,待定\n\n1,2026-01-02\n"
+  let result = @mooncsv.clean_csv(input)
+  let text = @mooncsv.render_report_markdown(result.report)
+  assert_eq(
+    text,
+    "## 清洗报告\n\n" +
+    "| 指标 | 数量 |\n" +
+    "| --- | ---: |\n" +
+    "| 输入数据行 | 4 |\n" +
+    "| 输出数据行 | 2 |\n" +
+    "| 删除空行 | 1 |\n" +
+    "| 删除重复行 | 1 |\n" +
+    "| 日期统一为 ISO（单元格） | 1 |\n" +
+    "| 标记的问题日期（原样保留） | 1 |\n" +
+    "\n### 标记的问题日期\n\n" +
+    "| 原始行 | 列 | 列名 | 原值 |\n" +
+    "| ---: | ---: | --- | --- |\n" +
+    "| 3 | 2 | signup_date | 待定 |\n",
+  )
+}
+
+///|
+test "render_report_markdown: 无标记时不输出清单表，竖线被转义" {
+  let clean = @mooncsv.clean_csv("id,signup_date\n1,2026/01/02\n")
+  let text = @mooncsv.render_report_markdown(clean.report)
+  assert_eq(
+    text,
+    "## 清洗报告\n\n" +
+    "| 指标 | 数量 |\n" +
+    "| --- | ---: |\n" +
+    "| 输入数据行 | 1 |\n" +
+    "| 输出数据行 | 1 |\n" +
+    "| 删除空行 | 0 |\n" +
+    "| 删除重复行 | 0 |\n" +
+    "| 日期统一为 ISO（单元格） | 1 |\n" +
+    "| 标记的问题日期（原样保留） | 0 |\n",
+  )
+  // 原值里的竖线转义后不会破坏 Markdown 表格
+  let weird = @mooncsv.clean_csv("id,signup_date\n1,a|b\n")
+  let text2 = @mooncsv.render_report_markdown(weird.report)
+  assert_eq(
+    text2,
+    "## 清洗报告\n\n" +
+    "| 指标 | 数量 |\n" +
+    "| --- | ---: |\n" +
+    "| 输入数据行 | 1 |\n" +
+    "| 输出数据行 | 1 |\n" +
+    "| 删除空行 | 0 |\n" +
+    "| 删除重复行 | 0 |\n" +
+    "| 日期统一为 ISO（单元格） | 0 |\n" +
+    "| 标记的问题日期（原样保留） | 1 |\n" +
+    "\n### 标记的问题日期\n\n" +
+    "| 原始行 | 列 | 列名 | 原值 |\n" +
+    "| ---: | ---: | --- | --- |\n" +
+    "| 2 | 2 | signup_date | a\\|b |\n",
+  )
+}
