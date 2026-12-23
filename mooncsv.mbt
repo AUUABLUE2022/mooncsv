@@ -470,12 +470,15 @@ fn is_empty_row(cells : Array[String]) -> Bool {
 
 ///|
 /// 清洗一份 CSV 文本，返回清洗结果与改动报告。
-/// 第一个非空行视为表头。日期列的判定：表头暗示是日期，
+/// 默认第一个非空行视为表头；传 `has_header=false` 进入无表头模式，
+/// 第一行也当数据行处理，输出不带表头，标记报告中的列名用
+/// 「列1、列2……」代替。日期列的判定：表头暗示是日期，
 /// 或该列非空单元格中至少一半能解析为日期——这样没有规范表头
 /// 的导出文件也能处理，同时普通文本列不会被误伤。
-pub fn clean_csv(input : String) -> CleanResult {
+/// 无表头模式下没有表头可暗示，完全靠多数可解析判定日期列。
+pub fn clean_csv(input : String, has_header~ : Bool = true) -> CleanResult {
   let parsed = parse_csv(input)
-  // 找表头：第一个非空行；它之前的空行计入删除数
+  // 找第一个非空行（有表头时它是表头）；它之前的空行计入删除数
   let mut header_index = -1
   let mut empty_removed = 0
   for i in 0..<parsed.length() {
@@ -499,14 +502,30 @@ pub fn clean_csv(input : String) -> CleanResult {
       },
     }
   }
+  // 列名：有表头时用表头文本；无表头时按最大行宽生成「列1、列2……」，
+  // 只用于标记报告定位，不出现在输出里
   let header : Array[String] = []
-  for cell in parsed[header_index] {
-    header.push(trim(cell))
+  if has_header {
+    for cell in parsed[header_index] {
+      header.push(trim(cell))
+    }
+  } else {
+    let mut width = 0
+    for i in header_index..<parsed.length() {
+      if parsed[i].length() > width {
+        width = parsed[i].length()
+      }
+    }
+    for col in 0..<width {
+      header.push("列\{col + 1}")
+    }
   }
-  // 数据行：trim 后删空行，保留原始行号
-  let rows_in = parsed.length() - header_index - 1
+  // 数据行：trim 后删空行，保留原始行号。
+  // 有表头时从表头下一行开始；无表头时第一行也是数据
+  let data_start = if has_header { header_index + 1 } else { header_index }
+  let rows_in = parsed.length() - data_start
   let rows : Array[Row] = []
-  for i in (header_index + 1)..<parsed.length() {
+  for i in data_start..<parsed.length() {
     let cells : Array[String] = []
     for cell in parsed[i] {
       cells.push(trim(cell))
@@ -585,7 +604,10 @@ pub fn clean_csv(input : String) -> CleanResult {
       }
     }
   }
-  let out_rows : Array[Array[String]] = [header]
+  let out_rows : Array[Array[String]] = []
+  if has_header {
+    out_rows.push(header)
+  }
   for row in kept {
     out_rows.push(row.cells)
   }

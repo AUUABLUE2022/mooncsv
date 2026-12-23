@@ -23,6 +23,8 @@
   `YYYY-MM-DD HH:mm`（可带秒）统一为 `YYYY-MM-DD HH:mm`
 - 日期列判定：表头含 `date` / `日期` / `时间`，或该列至少一半
   非空单元格能解析为日期
+- 无表头模式：`clean_csv(text, has_header=false)` 时第一行也当数据，
+  日期列靠多数可解析判定，标记报告列名用「列1、列2……」
 - 改动报告：输入/输出行数、删空行数、删重复数、日期统一数，
   以及每个问题日期在原始文件中的行列位置
 
@@ -53,6 +55,8 @@ moon test
 ```moonbit
 // 一站式清洗：返回清洗后的 CSV 文本 + 报告
 let result = @mooncsv.clean_csv(csv_text)
+// 无表头文件：第一行也当数据
+let result2 = @mooncsv.clean_csv(csv_text, has_header=false)
 println(result.csv)
 println(@mooncsv.render_report(result.report))
 
@@ -76,7 +80,7 @@ let iso = @mooncsv.normalize_date("03-01-2026") // Some("2026-01-03")
 
 ## 已知限制
 
-- 第一行（第一个非空行）视为表头；无表头文件暂不支持
+- 默认第一行（第一个非空行）视为表头；无表头文件用 `has_header=false`
 - 日期年份范围限定 1900–2099；时间只支持 24 小时制 HH:mm[:ss]，不支持时区与 AM/PM
 - 去重为 O(n²) 线性查找，适合万行以内的数据
 - CLI 结果打印到标准输出，暂未支持写入输出文件（可用重定向）
@@ -85,7 +89,8 @@ let iso = @mooncsv.normalize_date("03-01-2026") // Some("2026-01-03")
 
 - [x] CLI 支持传入文件路径
 - [ ] CLI 支持输出路径参数
-- [ ] 无表头模式与自定义日期列指定
+- [x] 无表头模式
+- [ ] 自定义日期列指定
 - [x] 日期时间格式（如 `2026/01/02 13:45`）统一
 - [ ] 大数据量去重改哈希集合，并补性能基准
 - [ ] 数字列规范化（千分位、货币符号、百分号）

@@ -242,3 +242,36 @@ test "clean_csv: 日期时间列清洗与坏时间标记" {
   assert_eq(result.report.flagged.length(), 1)
   assert_eq(result.report.flagged[0].value, "2026-01-03 25:00")
 }
+
+///|
+test "clean_csv: 无表头模式第一行也当数据" {
+  let input = "1,Alice,2026/01/02\n2,Bob,03-01-2026\n1,Alice,2026-01-02\n"
+  let result = @mooncsv.clean_csv(input, has_header=false)
+  assert_eq(result.csv, "1,Alice,2026-01-02\n2,Bob,2026-01-03\n")
+  assert_eq(result.report.rows_in, 3)
+  assert_eq(result.report.rows_out, 2)
+  assert_eq(result.report.duplicates_removed, 1)
+  assert_eq(result.report.dates_normalized, 2)
+}
+
+///|
+test "clean_csv: 无表头模式坏日期标记列名用列号" {
+  let input = "1,2026/01/02\n2,待定\n3,20260104\n"
+  let result = @mooncsv.clean_csv(input, has_header=false)
+  assert_eq(result.csv, "1,2026-01-02\n2,待定\n3,2026-01-04\n")
+  assert_eq(result.report.flagged.length(), 1)
+  assert_eq(result.report.flagged[0].row, 2)
+  assert_eq(result.report.flagged[0].column, 2)
+  assert_eq(result.report.flagged[0].column_name, "列2")
+}
+
+///|
+test "clean_csv: 无表头模式空输入与只有一行" {
+  let empty = @mooncsv.clean_csv("", has_header=false)
+  assert_eq(empty.csv, "")
+  assert_eq(empty.report.rows_out, 0)
+  let one = @mooncsv.clean_csv(" Alice ,2026/01/02\n", has_header=false)
+  assert_eq(one.csv, "Alice,2026-01-02\n")
+  assert_eq(one.report.rows_in, 1)
+  assert_eq(one.report.rows_out, 1)
+}
