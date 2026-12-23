@@ -1,0 +1,106 @@
+# MoonCSV
+
+一个用 MoonBit 写的、可解释的 CSV 数据清洗库 + 命令行演示。
+
+运营和产品同学从各种系统导出 CSV 时，经常遇到同一份数据里混着
+`2026/01/02`、`03-01-2026`、`20260105` 几种日期写法，
+夹着空行、重复行、字段前后空格，还有个别根本解析不了的日期
+（比如 `2026/02/30` 或「待定」）。MoonCSV 把这种脏数据清洗成
+统一格式，并生成一份改动报告，告诉你每一步改了什么。
+
+核心原则：**不静默丢数据**。解析不了的日期只标记、原样保留，
+由人决定怎么处理；只有整行空白和完全重复的行会被删除，
+且删除数量都写进报告。
+
+## 功能
+
+- 解析 CSV：引号字段内含逗号/换行、双写引号 `""`、CRLF/LF、UTF-8 BOM
+- 删除整行空白的行；每个单元格去掉首尾空白
+- 删除完全重复的行（在日期统一之后判定，写法不同但内容相同的行也算重复）
+- 日期列统一为 ISO 格式 `YYYY-MM-DD`，支持
+  `YYYY/MM/DD`、`YYYY.MM.DD`、`DD-MM-YYYY`、`YYYYMMDD`、`YYYY-MM-DD`
+  （含闰年等合法性校验）
+- 日期列判定：表头含 `date` / `日期` / `时间`，或该列至少一半
+  非空单元格能解析为日期
+- 改动报告：输入/输出行数、删空行数、删重复数、日期统一数，
+  以及每个问题日期在原始文件中的行列位置
+
+## 快速开始
+
+需要 MoonBit 工具链（<https://www.moonbitlang.com/download>）。
+
+```bash
+# 运行演示（对内置脏数据样本清洗并打印报告）
+moon run cmd/main
+
+# 运行全部测试
+moon test
+```
+
+演示样本与 `samples/messy.csv` 相同：10 行脏数据清洗为 7 行，
+删空行 2、删重复 1、4 个日期统一为 ISO、2 个问题日期被标记保留。
+
+## API
+
+```moonbit
+// 一站式清洗：返回清洗后的 CSV 文本 + 报告
+let result = @mooncsv.clean_csv(csv_text)
+println(result.csv)
+println(@mooncsv.render_report(result.report))
+
+// 也可以单独使用各部件
+let rows = @mooncsv.parse_csv(csv_text)   // 文本 -> 行列数组
+let text = @mooncsv.to_csv(rows)          // 行列数组 -> 文本
+let iso = @mooncsv.normalize_date("03-01-2026") // Some("2026-01-03")
+```
+
+## 设计说明
+
+- **流水线顺序固定**：解析 -> 去空白 -> 删空行 -> 日期统一 ->
+  按清洗后内容去重 -> 标记坏日期。先统一日期再去重，
+  是为了识别「只是日期写法不同」的重复行。
+- **不猜歧义日期**：`DD/MM/YYYY` 与 `MM/DD/YYYY` 无法区分，
+  猜错比标记更糟，这类值会进入标记报告交给人判断。
+- **标记位置指回原始文件**：内部行保留原始行号，
+  删行之后仍能定位问题单元格。
+- **零依赖、单文件库**（`mooncsv.mbt`）：只用标准库，
+  去重用线性查找，方便逐行讲解；数据量大时的优化见路线图。
+
+## 已知限制
+
+- 第一行（第一个非空行）视为表头；无表头文件暂不支持
+- 日期年份范围限定 1900–2099；不支持带时间的日期时间格式
+- 去重为 O(n²) 线性查找，适合万行以内的数据
+- CLI 演示使用内置样本，暂未支持命令行传入文件路径
+
+## 路线图
+
+- [ ] CLI 支持传入文件路径与输出路径
+- [ ] 无表头模式与自定义日期列指定
+- [ ] 日期时间格式（如 `2026/01/02 13:45`）统一
+- [ ] 大数据量去重改哈希集合，并补性能基准
+- [ ] 数字列规范化（千分位、货币符号、百分号）
+- [ ] 编译为 wasm / JS 目标，在浏览器里直接清洗
+
+## AI 辅助披露
+
+本项目参加 MoonBit 线上开源黑客松。开发过程中使用了 AI 编程助手
+辅助代码生成、测试编写与文档整理；选题、功能边界与设计取舍
+（不静默丢数据、不猜歧义日期等）由参赛者决定，
+参赛者对最终代码质量负责，并能解释主要技术选择。
+
+## English Summary
+
+MoonCSV is a small, explainable CSV cleaning library written in MoonBit,
+built for the MoonBit online open-source hackathon. It parses quoted CSV,
+removes empty and duplicate rows, trims whitespace, normalizes mixed date
+formats (`YYYY/MM/DD`, `DD-MM-YYYY`, `YYYY.MM.DD`, `YYYYMMDD`) to ISO
+`YYYY-MM-DD`, and flags unparseable dates in a change report instead of
+silently deleting them. Zero dependencies; `moon run cmd/main` for the demo,
+`moon test` for the test suite. AI assistance was used during development
+(see disclosure above); design decisions and final quality are the
+entrant's responsibility.
+
+## License
+
+MIT

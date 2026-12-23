@@ -1,0 +1,141 @@
+// 黑盒测试：只通过公开 API 验证行为（moon test 运行）
+
+///|
+test "parse_csv: 引号字段含逗号与双写引号" {
+  let rows = @mooncsv.parse_csv("name,note\n\"Li, Wei\",\"said \"\"hi\"\"\"\n")
+  assert_eq(rows.length(), 2)
+  assert_eq(rows[1][0], "Li, Wei")
+  assert_eq(rows[1][1], "said \"hi\"")
+}
+
+///|
+test "parse_csv: CRLF 与无结尾换行" {
+  let rows = @mooncsv.parse_csv("a,b\r\n1,2")
+  assert_eq(rows.length(), 2)
+  assert_eq(rows[1][1], "2")
+}
+
+///|
+test "normalize_date: 四种混合格式统一为 ISO" {
+  assert_eq(@mooncsv.normalize_date("2026/01/02"), Some("2026-01-02"))
+  assert_eq(@mooncsv.normalize_date("02-01-2026"), Some("2026-01-02"))
+  assert_eq(@mooncsv.normalize_date("2026.01.02"), Some("2026-01-02"))
+  assert_eq(@mooncsv.normalize_date("20260102"), Some("2026-01-02"))
+  assert_eq(@mooncsv.normalize_date("2026-01-02"), Some("2026-01-02"))
+  assert_eq(@mooncsv.normalize_date("2026/1/2"), Some("2026-01-02"))
+}
+
+///|
+test "normalize_date: 不合法日期返回 None（含闰年校验）" {
+  assert_eq(@mooncsv.normalize_date("2026/02/30"), None)
+  assert_eq(@mooncsv.normalize_date("2026/13/01"), None)
+  assert_eq(@mooncsv.normalize_date("2023/02/29"), None)
+  assert_eq(@mooncsv.normalize_date("2024/02/29"), Some("2024-02-29"))
+  assert_eq(@mooncsv.normalize_date("待定"), None)
+  assert_eq(@mooncsv.normalize_date(""), None)
+}
+
+///|
+test "clean_csv: 删空行、去空白、去重并计数" {
+  let input = "id,name,signup_date\n" +
+    "1, Alice ,2026/01/02\n" +
+    "\n" +
+    "2,Bob,03-01-2026\n" +
+    "1,Alice,2026-01-02\n" +
+    ",,\n"
+  let result = @mooncsv.clean_csv(input)
+  assert_eq(
+    result.csv,
+    "id,name,signup_date\n1,Alice,2026-01-02\n2,Bob,2026-01-03\n",
+  )
+  assert_eq(result.report.rows_in, 5)
+  assert_eq(result.report.rows_out, 2)
+  assert_eq(result.report.empty_rows_removed, 2)
+  // Alice 两行日期写法不同、清洗后相同，所以算重复
+  assert_eq(result.report.duplicates_removed, 1)
+  assert_eq(result.report.dates_normalized, 2)
+  assert_eq(result.report.flagged.length(), 0)
+}
+
+///|
+test "clean_csv: 解析不了的日期被标记且原样保留" {
+  let input = "id,signup_date\n" +
+    "1,2026/01/02\n" +
+    "2,2026/02/30\n" +
+    "3,待定\n"
+  let result = @mooncsv.clean_csv(input)
+  assert_eq(
+    result.csv,
+    "id,signup_date\n1,2026-01-02\n2,2026/02/30\n3,待定\n",
+  )
+  assert_eq(result.report.rows_out, 3)
+  assert_eq(result.report.flagged.length(), 2)
+  assert_eq(result.report.flagged[0].row, 3)
+  assert_eq(result.report.flagged[0].column, 2)
+  assert_eq(result.report.flagged[0].column_name, "signup_date")
+  assert_eq(result.report.flagged[0].value, "2026/02/30")
+  assert_eq(result.report.flagged[1].row, 4)
+  assert_eq(result.report.flagged[1].value, "待定")
+}
+
+///|
+test "clean_csv: 表头不含 date 时靠多数可解析判定日期列" {
+  let input = "id,when\n1,2026/01/02\n2,20260103\n3,unknown\n"
+  let result = @mooncsv.clean_csv(input)
+  assert_eq(result.csv, "id,when\n1,2026-01-02\n2,2026-01-03\n3,unknown\n")
+  assert_eq(result.report.dates_normalized, 2)
+  assert_eq(result.report.flagged.length(), 1)
+}
+
+///|
+test "clean_csv: 普通文本列不被误判为日期列" {
+  let input = "id,note\n1,2026/01/02\n2,hello\n3,world\n"
+  let result = @mooncsv.clean_csv(input)
+  assert_eq(result.csv, input)
+  assert_eq(result.report.dates_normalized, 0)
+  assert_eq(result.report.flagged.length(), 0)
+}
+
+///|
+test "clean_csv: 中文日期表头" {
+  let input = "编号,注册日期\n1,2026.01.02\n"
+  let result = @mooncsv.clean_csv(input)
+  assert_eq(result.csv, "编号,注册日期\n1,2026-01-02\n")
+}
+
+///|
+test "clean_csv: 空输入与只有表头" {
+  let empty = @mooncsv.clean_csv("")
+  assert_eq(empty.csv, "")
+  assert_eq(empty.report.rows_out, 0)
+  let header_only = @mooncsv.clean_csv("a,b\n")
+  assert_eq(header_only.csv, "a,b\n")
+  assert_eq(header_only.report.rows_in, 0)
+}
+
+///|
+test "to_csv: 输出时正确加引号，与 parse_csv 互逆" {
+  let rows = [["name", "note"], ["Li, Wei", "said \"hi\""]]
+  let text = @mooncsv.to_csv(rows)
+  assert_eq(text, "name,note\n\"Li, Wei\",\"said \"\"hi\"\"\"\n")
+  let back = @mooncsv.parse_csv(text)
+  assert_eq(back[1][0], "Li, Wei")
+  assert_eq(back[1][1], "said \"hi\"")
+}
+
+///|
+test "render_report: 报告文本包含计数与标记位置" {
+  let result = @mooncsv.clean_csv("id,signup_date\n1,待定\n")
+  let text = @mooncsv.render_report(result.report)
+  assert_eq(
+    text,
+    "清洗报告\n" +
+    "  输入数据行：1\n" +
+    "  输出数据行：1\n" +
+    "  删除空行：0\n" +
+    "  删除重复行：0\n" +
+    "  日期统一为 ISO：0 个单元格\n" +
+    "  标记的问题日期：1 个（原样保留，未删除）\n" +
+    "    - 原始文件第 2 行，第 2 列（signup_date）：\"待定\"\n",
+  )
+}
