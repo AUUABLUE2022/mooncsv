@@ -539,3 +539,26 @@ test "clean_csv: 列画像边界——空输入与只有表头" {
   assert_eq(header_only.report.columns[0].completeness_percent, 100)
   assert_eq(header_only.report.columns[0].missing, 0)
 }
+
+///|
+async test "samples/scores.csv: 成绩样本清洗输出与期望文件一致" {
+  // 综合样本：全角数字、百分号、NA/null 缺失、混合日期、
+  // 写法不同但内容相同的重复行、问题日期标记，一次全覆盖
+  let input = @fs.read_text("samples/scores.csv")
+  let expected = @fs.read_text("samples/scores.expected.csv")
+  let result = @mooncsv.clean_csv(input)
+  assert_eq(result.csv, expected)
+  assert_eq(result.report.rows_in, 8)
+  assert_eq(result.report.rows_out, 6)
+  assert_eq(result.report.empty_rows_removed, 1)
+  assert_eq(result.report.duplicates_removed, 1)
+  assert_eq(result.report.dates_normalized, 3)
+  assert_eq(result.report.numbers_normalized, 6)
+  assert_eq(result.report.missing_normalized, 2)
+  assert_eq(result.report.flagged.length(), 2)
+  // 学号前导零保留；成绩列完整率 5/6
+  assert_eq(result.report.columns[0].unique_values, 6)
+  assert_eq(result.report.columns[3].inferred_type, "number")
+  assert_eq(result.report.columns[3].completeness_percent, 83)
+  assert_eq(result.report.columns[5].inferred_type, "date")
+}
