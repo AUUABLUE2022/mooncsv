@@ -138,7 +138,10 @@ test "render_report: 报告文本包含计数与标记位置" {
     "  数值规范化：0 个单元格\n" +
     "  缺失值统一为空：0 个单元格\n" +
     "  标记的问题日期：1 个（原样保留，未删除）\n" +
-    "    - 原始文件第 2 行，第 2 列（signup_date）：\"待定\"\n",
+    "    - 原始文件第 2 行，第 2 列（signup_date）：\"待定\"\n" +
+    "  列画像（清洗后）：\n" +
+    "    - id：类型 number，完整率 100%，唯一值 1，缺失 0\n" +
+    "    - signup_date：类型 date，完整率 100%，唯一值 1，缺失 0\n",
   )
 }
 
@@ -299,7 +302,12 @@ test "render_report_markdown: 计数表与标记清单表" {
     "\n### 标记的问题日期\n\n" +
     "| 原始行 | 列 | 列名 | 原值 |\n" +
     "| ---: | ---: | --- | --- |\n" +
-    "| 3 | 2 | signup_date | 待定 |\n",
+    "| 3 | 2 | signup_date | 待定 |\n" +
+    "\n### 列画像（清洗后）\n\n" +
+    "| 列名 | 推断类型 | 完整率 | 唯一值 | 缺失 |\n" +
+    "| --- | --- | ---: | ---: | ---: |\n" +
+    "| id | number | 100% | 2 | 0 |\n" +
+    "| signup_date | date | 100% | 2 | 0 |\n",
   )
 }
 
@@ -319,7 +327,12 @@ test "render_report_markdown: 无标记时不输出清单表，竖线被转义" 
     "| 日期统一为 ISO（单元格） | 1 |\n" +
     "| 数值规范化（单元格） | 0 |\n" +
     "| 缺失值统一为空（单元格） | 0 |\n" +
-    "| 标记的问题日期（原样保留） | 0 |\n",
+    "| 标记的问题日期（原样保留） | 0 |\n" +
+    "\n### 列画像（清洗后）\n\n" +
+    "| 列名 | 推断类型 | 完整率 | 唯一值 | 缺失 |\n" +
+    "| --- | --- | ---: | ---: | ---: |\n" +
+    "| id | number | 100% | 1 | 0 |\n" +
+    "| signup_date | date | 100% | 1 | 0 |\n",
   )
   // 原值里的竖线转义后不会破坏 Markdown 表格
   let weird = @mooncsv.clean_csv("id,signup_date\n1,a|b\n")
@@ -340,7 +353,12 @@ test "render_report_markdown: 无标记时不输出清单表，竖线被转义" 
     "\n### 标记的问题日期\n\n" +
     "| 原始行 | 列 | 列名 | 原值 |\n" +
     "| ---: | ---: | --- | --- |\n" +
-    "| 2 | 2 | signup_date | a\\|b |\n",
+    "| 2 | 2 | signup_date | a\\|b |\n" +
+    "\n### 列画像（清洗后）\n\n" +
+    "| 列名 | 推断类型 | 完整率 | 唯一值 | 缺失 |\n" +
+    "| --- | --- | ---: | ---: | ---: |\n" +
+    "| id | number | 100% | 1 | 0 |\n" +
+    "| signup_date | date | 100% | 1 | 0 |\n",
   )
 }
 
@@ -484,4 +502,40 @@ test "clean_csv: 整行占位符按空行删除，缺失写法不同算重复" {
   assert_eq(result.report.missing_normalized, 3)
   assert_eq(result.report.empty_rows_removed, 1)
   assert_eq(result.report.duplicates_removed, 1)
+}
+
+///|
+test "clean_csv: 列画像推断类型、完整率与唯一值" {
+  let input = "id,name,signup_date,amount,note\n" +
+    "1,Alice,2026/01/02,\"¥100\",x\n" +
+    "2,Bob,2026/01/03,200,\n" +
+    "3,Alice,NA,200,y\n" +
+    "4,,2026/01/05,,\n"
+  let result = @mooncsv.clean_csv(input)
+  let cols = result.report.columns
+  assert_eq(cols.length(), 5)
+  assert_eq(cols[0].inferred_type, "number")
+  assert_eq(cols[0].unique_values, 4)
+  assert_eq(cols[1].inferred_type, "text")
+  assert_eq(cols[1].non_empty, 3)
+  assert_eq(cols[1].missing, 1)
+  assert_eq(cols[1].unique_values, 2)
+  assert_eq(cols[1].completeness_percent, 75)
+  assert_eq(cols[2].inferred_type, "date")
+  assert_eq(cols[2].completeness_percent, 75)
+  assert_eq(cols[3].inferred_type, "number")
+  assert_eq(cols[3].unique_values, 2)
+  assert_eq(cols[4].inferred_type, "text")
+  assert_eq(cols[4].completeness_percent, 50)
+}
+
+///|
+test "clean_csv: 列画像边界——空输入与只有表头" {
+  let empty = @mooncsv.clean_csv("")
+  assert_eq(empty.report.columns.length(), 0)
+  let header_only = @mooncsv.clean_csv("a,b\n")
+  assert_eq(header_only.report.columns.length(), 2)
+  assert_eq(header_only.report.columns[0].inferred_type, "empty")
+  assert_eq(header_only.report.columns[0].completeness_percent, 100)
+  assert_eq(header_only.report.columns[0].missing, 0)
 }

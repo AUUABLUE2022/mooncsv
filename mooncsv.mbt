@@ -30,7 +30,22 @@ pub struct Report {
   dates_normalized : Int32 // 被改写为 ISO 格式的日期单元格数
   numbers_normalized : Int32 // 被规范化的数值单元格数（千分位/货币/百分号/全角）
   missing_normalized : Int32 // 被统一为空的缺失值占位符数（NA/null/None 等）
+  columns : Array[ColumnProfile] // 每列画像：类型/完整率/唯一值（清洗后）
   flagged : Array[FlaggedCell]
+}
+
+///|
+/// 一列的画像（基于清洗后保留的行）：推断类型、完整率、唯一值数。
+/// inferred_type 取值："date" / "number" / "text" / "empty"。
+/// completeness_percent 是非空单元格占比（整数百分比）；
+/// 没有数据行时记 100（无可缺失）。
+pub struct ColumnProfile {
+  name : String
+  inferred_type : String
+  non_empty : Int32
+  missing : Int32
+  unique_values : Int32
+  completeness_percent : Int32
 }
 
 ///|
@@ -760,6 +775,7 @@ pub fn clean_csv(input : String, has_header~ : Bool = true) -> CleanResult {
         dates_normalized: 0,
         numbers_normalized: 0,
         missing_normalized: 0,
+        columns: [],
         flagged: [],
       },
     }
@@ -936,6 +952,7 @@ pub fn clean_csv(input : String, has_header~ : Bool = true) -> CleanResult {
       dates_normalized,
       numbers_normalized,
       missing_normalized,
+      columns: profile_columns(header, kept, date_columns, number_columns),
       flagged,
     },
   }
@@ -952,6 +969,58 @@ fn join_cells(cells : Array[String]) -> String {
     sb.write_string(cells[i])
   }
   sb.to_string()
+}
+
+///|
+/// 计算每列画像。类型推断复用流水线的列判定：日期列记 date；
+/// 数值列或多数单元格可解析为数值的列记 number；全空记 empty；
+/// 其余记 text。唯一值只统计非空单元格。
+fn profile_columns(
+  header : Array[String],
+  kept : Array[Row],
+  date_columns : Array[Bool],
+  number_columns : Array[Bool],
+) -> Array[ColumnProfile] {
+  let profiles : Array[ColumnProfile] = []
+  for col in 0..<header.length() {
+    let seen : @hashset.HashSet[String] = HashSet([], capacity=kept.length())
+    let mut non_empty = 0
+    let mut numeric = 0
+    for row in kept {
+      if col < row.cells.length() && row.cells[col] != "" {
+        non_empty += 1
+        seen.insert(row.cells[col])
+        match normalize_number(row.cells[col]) {
+          Some(_) => numeric += 1
+          None => ()
+        }
+      }
+    }
+    let total = kept.length()
+    let inferred_type = if non_empty == 0 {
+      "empty"
+    } else if date_columns[col] {
+      "date"
+    } else if (number_columns[col] && numeric > 0) ||
+      numeric * 2 >= non_empty {
+      "number"
+    } else {
+      "text"
+    }
+    profiles.push({
+      name: header[col],
+      inferred_type,
+      non_empty,
+      missing: total - non_empty,
+      unique_values: seen.length(),
+      completeness_percent: if total == 0 {
+        100
+      } else {
+        non_empty * 100 / total
+      },
+    })
+  }
+  profiles
 }
 
 ///|
@@ -979,6 +1048,14 @@ pub fn render_report(report : Report) -> String {
     sb.write_string(
       "    - 原始文件第 \{cell.row} 行，第 \{cell.column} 列（\{cell.column_name}）：\"\{cell.value}\"\n",
     )
+  }
+  if report.columns.length() > 0 {
+    sb.write_string("  列画像（清洗后）：\n")
+    for column in report.columns {
+      sb.write_string(
+        "    - \{column.name}：类型 \{column.inferred_type}，完整率 \{column.completeness_percent}%，唯一值 \{column.unique_values}，缺失 \{column.missing}\n",
+      )
+    }
   }
   sb.to_string()
 }
@@ -1009,6 +1086,16 @@ pub fn render_report_markdown(report : Report) -> String {
     for cell in report.flagged {
       sb.write_string(
         "| \{cell.row} | \{cell.column} | \{escape_markdown_cell(cell.column_name)} | \{escape_markdown_cell(cell.value)} |\n",
+      )
+    }
+  }
+  if report.columns.length() > 0 {
+    sb.write_string("\n### 列画像（清洗后）\n\n")
+    sb.write_string("| 列名 | 推断类型 | 完整率 | 唯一值 | 缺失 |\n")
+    sb.write_string("| --- | --- | ---: | ---: | ---: |\n")
+    for column in report.columns {
+      sb.write_string(
+        "| \{escape_markdown_cell(column.name)} | \{column.inferred_type} | \{column.completeness_percent}% | \{column.unique_values} | \{column.missing} |\n",
       )
     }
   }
