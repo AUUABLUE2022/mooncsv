@@ -5,7 +5,7 @@
 //    由人决定怎么处理；只有"整行空白"和"完全重复"两种行会被删除，
 //    且删除数量都写进报告。
 // 2. 规则可预测：清洗流水线固定为
-//    解析 -> 去空白 -> 删空行 -> 日期统一为 ISO -> 数值规范化 -> 按清洗后内容去重 -> 标记坏日期。
+//    解析 -> 去空白 -> 缺失值统一为空 -> 删空行 -> 日期统一为 ISO -> 数值规范化 -> 按清洗后内容去重 -> 标记坏日期。
 //    先统一日期再去重，是为了让 "2026/01/02" 和 "2026-01-02" 这种
 //    只是写法不同的同一行也能被识别为重复。
 // 3. 零依赖、单文件：只用 MoonBit 标准库，方便逐行讲解和移植。
@@ -29,6 +29,7 @@ pub struct Report {
   duplicates_removed : Int32
   dates_normalized : Int32 // 被改写为 ISO 格式的日期单元格数
   numbers_normalized : Int32 // 被规范化的数值单元格数（千分位/货币/百分号/全角）
+  missing_normalized : Int32 // 被统一为空的缺失值占位符数（NA/null/None 等）
   flagged : Array[FlaggedCell]
 }
 
@@ -703,6 +704,18 @@ fn header_looks_like_number(header : String) -> Bool {
   false
 }
 
+///|
+/// 单元格是否是常见的缺失值占位符：NA、N/A、null、None、nil、
+/// NaN（不分大小写）与破折号类占位（-、--、—、–）。
+/// 只认这些机器导出里无歧义的写法；「无」「待定」「暂无」这类
+/// 中文词可能带业务含义，不当缺失处理，原样保留。
+pub fn is_missing_value(raw : String) -> Bool {
+  let value = lower_ascii(trim(raw))
+  value == "na" || value == "n/a" || value == "null" ||
+  value == "none" || value == "nil" || value == "nan" ||
+  value == "-" || value == "--" || value == "—" || value == "–"
+}
+
 // ---------- 清洗流水线 ----------
 
 ///|
@@ -746,6 +759,7 @@ pub fn clean_csv(input : String, has_header~ : Bool = true) -> CleanResult {
         duplicates_removed: 0,
         dates_normalized: 0,
         numbers_normalized: 0,
+        missing_normalized: 0,
         flagged: [],
       },
     }
@@ -773,10 +787,20 @@ pub fn clean_csv(input : String, has_header~ : Bool = true) -> CleanResult {
   let data_start = if has_header { header_index + 1 } else { header_index }
   let rows_in = parsed.length() - data_start
   let rows : Array[Row] = []
+  let mut missing_normalized = 0
   for i in data_start..<parsed.length() {
     let cells : Array[String] = []
     for cell in parsed[i] {
-      cells.push(trim(cell))
+      let value = trim(cell)
+      // 缺失占位符统一为空并计数。放在删空行与列判定之前：
+      // 整行都是占位符的行会作为空行删除，日期列里的 NA
+      // 不再被误报为「问题日期」，列判定也不被占位符稀释。
+      if value != "" && is_missing_value(value) {
+        missing_normalized += 1
+        cells.push("")
+      } else {
+        cells.push(value)
+      }
     }
     if is_empty_row(cells) {
       empty_removed += 1
@@ -911,6 +935,7 @@ pub fn clean_csv(input : String, has_header~ : Bool = true) -> CleanResult {
       duplicates_removed,
       dates_normalized,
       numbers_normalized,
+      missing_normalized,
       flagged,
     },
   }
@@ -945,6 +970,9 @@ pub fn render_report(report : Report) -> String {
     "  数值规范化：\{report.numbers_normalized} 个单元格\n",
   )
   sb.write_string(
+    "  缺失值统一为空：\{report.missing_normalized} 个单元格\n",
+  )
+  sb.write_string(
     "  标记的问题日期：\{report.flagged.length()} 个（原样保留，未删除）\n",
   )
   for cell in report.flagged {
@@ -970,6 +998,7 @@ pub fn render_report_markdown(report : Report) -> String {
   sb.write_string("| 删除重复行 | \{report.duplicates_removed} |\n")
   sb.write_string("| 日期统一为 ISO（单元格） | \{report.dates_normalized} |\n")
   sb.write_string("| 数值规范化（单元格） | \{report.numbers_normalized} |\n")
+  sb.write_string("| 缺失值统一为空（单元格） | \{report.missing_normalized} |\n")
   sb.write_string(
     "| 标记的问题日期（原样保留） | \{report.flagged.length()} |\n",
   )

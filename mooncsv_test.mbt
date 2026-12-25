@@ -136,6 +136,7 @@ test "render_report: 报告文本包含计数与标记位置" {
     "  删除重复行：0\n" +
     "  日期统一为 ISO：0 个单元格\n" +
     "  数值规范化：0 个单元格\n" +
+    "  缺失值统一为空：0 个单元格\n" +
     "  标记的问题日期：1 个（原样保留，未删除）\n" +
     "    - 原始文件第 2 行，第 2 列（signup_date）：\"待定\"\n",
   )
@@ -293,6 +294,7 @@ test "render_report_markdown: 计数表与标记清单表" {
     "| 删除重复行 | 1 |\n" +
     "| 日期统一为 ISO（单元格） | 1 |\n" +
     "| 数值规范化（单元格） | 0 |\n" +
+    "| 缺失值统一为空（单元格） | 0 |\n" +
     "| 标记的问题日期（原样保留） | 1 |\n" +
     "\n### 标记的问题日期\n\n" +
     "| 原始行 | 列 | 列名 | 原值 |\n" +
@@ -316,6 +318,7 @@ test "render_report_markdown: 无标记时不输出清单表，竖线被转义" 
     "| 删除重复行 | 0 |\n" +
     "| 日期统一为 ISO（单元格） | 1 |\n" +
     "| 数值规范化（单元格） | 0 |\n" +
+    "| 缺失值统一为空（单元格） | 0 |\n" +
     "| 标记的问题日期（原样保留） | 0 |\n",
   )
   // 原值里的竖线转义后不会破坏 Markdown 表格
@@ -332,6 +335,7 @@ test "render_report_markdown: 无标记时不输出清单表，竖线被转义" 
     "| 删除重复行 | 0 |\n" +
     "| 日期统一为 ISO（单元格） | 0 |\n" +
     "| 数值规范化（单元格） | 0 |\n" +
+    "| 缺失值统一为空（单元格） | 0 |\n" +
     "| 标记的问题日期（原样保留） | 1 |\n" +
     "\n### 标记的问题日期\n\n" +
     "| 原始行 | 列 | 列名 | 原值 |\n" +
@@ -443,4 +447,41 @@ test "clean_csv: 文本列里的货币写法不被误改" {
   // 输出引号按需省略，但单元格内容未被改动
   assert_eq(result.csv, "id,note\n1,paid ¥100\n2,hello\n3,world\n")
   assert_eq(result.report.numbers_normalized, 0)
+}
+
+///|
+test "is_missing_value: 只认无歧义占位符" {
+  assert_eq(@mooncsv.is_missing_value("NA"), true)
+  assert_eq(@mooncsv.is_missing_value(" n/a "), true)
+  assert_eq(@mooncsv.is_missing_value("NULL"), true)
+  assert_eq(@mooncsv.is_missing_value("None"), true)
+  assert_eq(@mooncsv.is_missing_value("-"), true)
+  assert_eq(@mooncsv.is_missing_value("—"), true)
+  // 中文词可能带业务含义，不当缺失
+  assert_eq(@mooncsv.is_missing_value("无"), false)
+  assert_eq(@mooncsv.is_missing_value("待定"), false)
+  assert_eq(@mooncsv.is_missing_value(""), false)
+  assert_eq(@mooncsv.is_missing_value("0"), false)
+}
+
+///|
+test "clean_csv: 缺失占位符统一为空，日期列不再误报" {
+  let input = "id,signup_date,note\n" +
+    "1,2026/01/02,ok\n" +
+    "2,NA,null\n" +
+    "3,—,None\n"
+  let result = @mooncsv.clean_csv(input)
+  assert_eq(result.csv, "id,signup_date,note\n1,2026-01-02,ok\n2,,\n3,,\n")
+  assert_eq(result.report.missing_normalized, 4)
+  assert_eq(result.report.flagged.length(), 0)
+}
+
+///|
+test "clean_csv: 整行占位符按空行删除，缺失写法不同算重复" {
+  let input = "id,note\n1,NA\n1,\nNA,null\n2,无\n"
+  let result = @mooncsv.clean_csv(input)
+  assert_eq(result.csv, "id,note\n1,\n2,无\n")
+  assert_eq(result.report.missing_normalized, 3)
+  assert_eq(result.report.empty_rows_removed, 1)
+  assert_eq(result.report.duplicates_removed, 1)
 }
