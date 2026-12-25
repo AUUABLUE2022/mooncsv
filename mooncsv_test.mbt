@@ -135,6 +135,7 @@ test "render_report: 报告文本包含计数与标记位置" {
     "  删除空行：0\n" +
     "  删除重复行：0\n" +
     "  日期统一为 ISO：0 个单元格\n" +
+    "  数值规范化：0 个单元格\n" +
     "  标记的问题日期：1 个（原样保留，未删除）\n" +
     "    - 原始文件第 2 行，第 2 列（signup_date）：\"待定\"\n",
   )
@@ -291,6 +292,7 @@ test "render_report_markdown: 计数表与标记清单表" {
     "| 删除空行 | 1 |\n" +
     "| 删除重复行 | 1 |\n" +
     "| 日期统一为 ISO（单元格） | 1 |\n" +
+    "| 数值规范化（单元格） | 0 |\n" +
     "| 标记的问题日期（原样保留） | 1 |\n" +
     "\n### 标记的问题日期\n\n" +
     "| 原始行 | 列 | 列名 | 原值 |\n" +
@@ -313,6 +315,7 @@ test "render_report_markdown: 无标记时不输出清单表，竖线被转义" 
     "| 删除空行 | 0 |\n" +
     "| 删除重复行 | 0 |\n" +
     "| 日期统一为 ISO（单元格） | 1 |\n" +
+    "| 数值规范化（单元格） | 0 |\n" +
     "| 标记的问题日期（原样保留） | 0 |\n",
   )
   // 原值里的竖线转义后不会破坏 Markdown 表格
@@ -328,6 +331,7 @@ test "render_report_markdown: 无标记时不输出清单表，竖线被转义" 
     "| 删除空行 | 0 |\n" +
     "| 删除重复行 | 0 |\n" +
     "| 日期统一为 ISO（单元格） | 0 |\n" +
+    "| 数值规范化（单元格） | 0 |\n" +
     "| 标记的问题日期（原样保留） | 1 |\n" +
     "\n### 标记的问题日期\n\n" +
     "| 原始行 | 列 | 列名 | 原值 |\n" +
@@ -374,4 +378,69 @@ test "clean_csv: 大量行去重保持顺序与计数" {
   assert_eq(rows.length(), 1001)
   assert_eq(rows[1][0], "0")
   assert_eq(rows[1000][0], "999")
+}
+
+///|
+test "normalize_number: 千分位、货币、百分号、全角" {
+  assert_eq(@mooncsv.normalize_number("1,234.50"), Some("1234.50"))
+  assert_eq(@mooncsv.normalize_number("¥1,200"), Some("1200"))
+  assert_eq(@mooncsv.normalize_number("$59.90"), Some("59.90"))
+  assert_eq(@mooncsv.normalize_number("1200元"), Some("1200"))
+  assert_eq(@mooncsv.normalize_number("85%"), Some("0.85"))
+  assert_eq(@mooncsv.normalize_number("85.5%"), Some("0.855"))
+  assert_eq(@mooncsv.normalize_number("120%"), Some("1.2"))
+  assert_eq(@mooncsv.normalize_number("100%"), Some("1"))
+  assert_eq(@mooncsv.normalize_number("0.5%"), Some("0.005"))
+  assert_eq(@mooncsv.normalize_number("９２"), Some("92"))
+  assert_eq(@mooncsv.normalize_number("１，２００．５０"), Some("1200.50"))
+  assert_eq(@mooncsv.normalize_number("(1,200)"), Some("-1200"))
+  assert_eq(@mooncsv.normalize_number("-¥300"), Some("-300"))
+  assert_eq(@mooncsv.normalize_number("199.00"), Some("199.00"))
+}
+
+///|
+test "normalize_number: 不合法写法返回 None" {
+  // 千分位分组不合法不猜
+  assert_eq(@mooncsv.normalize_number("12,34"), None)
+  assert_eq(@mooncsv.normalize_number("1,23,456"), None)
+  assert_eq(@mooncsv.normalize_number("abc"), None)
+  assert_eq(@mooncsv.normalize_number(""), None)
+  assert_eq(@mooncsv.normalize_number("¥"), None)
+  assert_eq(@mooncsv.normalize_number("1.2.3"), None)
+  assert_eq(@mooncsv.normalize_number("12a"), None)
+}
+
+///|
+test "clean_csv: 数值列规范化，编号与普通数字不动" {
+  let input = "id,amount,完成率\n" +
+    "00123,\"¥1,200.00\",85%\n" +
+    "00456,199.00,９０％\n" +
+    "00789,1200,0.75\n"
+  let result = @mooncsv.clean_csv(input)
+  assert_eq(
+    result.csv,
+    "id,amount,完成率\n00123,1200.00,0.85\n00456,199.00,0.9\n00789,1200,0.75\n",
+  )
+  assert_eq(result.report.numbers_normalized, 3)
+}
+
+///|
+test "clean_csv: 数值写法不同但内容相同的行算重复" {
+  let input = "item,price\n" +
+    "apple,\"¥1,200\"\n" +
+    "apple,1200\n" +
+    "pear,\"¥800\"\n"
+  let result = @mooncsv.clean_csv(input)
+  assert_eq(result.csv, "item,price\napple,1200\npear,800\n")
+  assert_eq(result.report.duplicates_removed, 1)
+  assert_eq(result.report.numbers_normalized, 2)
+}
+
+///|
+test "clean_csv: 文本列里的货币写法不被误改" {
+  let input = "id,note\n1,\"paid ¥100\"\n2,hello\n3,world\n"
+  let result = @mooncsv.clean_csv(input)
+  // 输出引号按需省略，但单元格内容未被改动
+  assert_eq(result.csv, "id,note\n1,paid ¥100\n2,hello\n3,world\n")
+  assert_eq(result.report.numbers_normalized, 0)
 }

@@ -5,7 +5,7 @@
 //    由人决定怎么处理；只有"整行空白"和"完全重复"两种行会被删除，
 //    且删除数量都写进报告。
 // 2. 规则可预测：清洗流水线固定为
-//    解析 -> 去空白 -> 删空行 -> 日期统一为 ISO -> 按清洗后内容去重 -> 标记坏日期。
+//    解析 -> 去空白 -> 删空行 -> 日期统一为 ISO -> 数值规范化 -> 按清洗后内容去重 -> 标记坏日期。
 //    先统一日期再去重，是为了让 "2026/01/02" 和 "2026-01-02" 这种
 //    只是写法不同的同一行也能被识别为重复。
 // 3. 零依赖、单文件：只用 MoonBit 标准库，方便逐行讲解和移植。
@@ -28,6 +28,7 @@ pub struct Report {
   empty_rows_removed : Int32
   duplicates_removed : Int32
   dates_normalized : Int32 // 被改写为 ISO 格式的日期单元格数
+  numbers_normalized : Int32 // 被规范化的数值单元格数（千分位/货币/百分号/全角）
   flagged : Array[FlaggedCell]
 }
 
@@ -456,6 +457,252 @@ fn header_looks_like_date(header : String) -> Bool {
   contains_sub(header, "时间")
 }
 
+// ---------- 数值识别与规范化 ----------
+
+///|
+/// 全角字符转半角：全角数字、逗号、句点、百分号、货币符号、
+/// 正负号与括号。返回转换后文本与「是否发生过转换」。
+fn to_halfwidth(s : String) -> (String, Bool) {
+  let out : Array[Char] = []
+  let mut changed = false
+  for c in s {
+    let mapped = if '０' <= c && c <= '９' {
+      ('0'.to_int() + (c.to_int() - '０'.to_int())).unsafe_to_char()
+    } else if c == '，' {
+      ','
+    } else if c == '．' {
+      '.'
+    } else if c == '％' {
+      '%'
+    } else if c == '￥' {
+      '¥'
+    } else if c == '－' {
+      '-'
+    } else if c == '＋' {
+      '+'
+    } else if c == '（' {
+      '('
+    } else if c == '）' {
+      ')'
+    } else {
+      c
+    }
+    if mapped != c {
+      changed = true
+    }
+    out.push(mapped)
+  }
+  (string_of(out), changed)
+}
+
+///|
+fn is_currency_symbol(c : Char) -> Bool {
+  c == '¥' || c == '$' || c == '€' || c == '£'
+}
+
+///|
+/// 单元格是否带「数值装饰」：货币符号、千分位逗号、百分号、
+/// 全角数字、元后缀或会计括号负数。清洗流水线只规范化带装饰的
+/// 数值，普通数字原样保留——编号列的 00123 不会被改成 123，
+/// 金额的 199.00 也不会丢掉小数位。
+fn has_number_decoration(s : String) -> Bool {
+  let (half, fullwidth) = to_halfwidth(s)
+  if fullwidth {
+    return true
+  }
+  let chars = chars_of(half)
+  if chars.length() > 0 && chars[chars.length() - 1] == '元' {
+    return true
+  }
+  for c in chars {
+    if is_currency_symbol(c) || c == '%' || c == ',' || c == '(' {
+      return true
+    }
+  }
+  false
+}
+
+///|
+fn all_digits(s : String) -> Bool {
+  if s == "" {
+    return false
+  }
+  for c in s {
+    if !is_digit(c) {
+      return false
+    }
+  }
+  true
+}
+
+///|
+fn strip_leading_zeros(s : String) -> String {
+  let chars = chars_of(s)
+  let mut start = 0
+  while start + 1 < chars.length() && chars[start] == '0' {
+    start += 1
+  }
+  substring(s, start, chars.length())
+}
+
+///|
+/// 百分号转小数：把小数点左移两位，纯字符串运算不经过浮点，
+/// 所以 85.5% 精确得到 0.855，不会有 0.8549999 这类误差。
+/// 返回 (整数部分, 小数部分)，小数部分去掉尾随零。
+fn percent_to_fraction(int_part : String, frac_part : String) -> (String, String) {
+  let digits = int_part + frac_part
+  let point = int_part.length() - 2
+  let (new_int, raw_frac) = if point > 0 {
+    (substring(digits, 0, point), substring(digits, point, digits.length()))
+  } else {
+    let zeros : Array[Char] = []
+    for _ in 0..<(-point) {
+      zeros.push('0')
+    }
+    ("0", string_of(zeros) + digits)
+  }
+  // 去掉小数尾随零：120% -> 1.2，100% -> 1
+  let frac_chars = chars_of(raw_frac)
+  let mut end = frac_chars.length()
+  while end > 0 && frac_chars[end - 1] == '0' {
+    end -= 1
+  }
+  let new_frac = substring(raw_frac, 0, end)
+  (strip_leading_zeros(new_int), new_frac)
+}
+
+///|
+/// 把带装饰的数值写法规范化为纯数字字符串；解析不了返回 None。
+/// 支持：千分位逗号（1,234.50 -> 1234.50，分组不合法如 12,34
+/// 不认）、货币符号前缀（¥/$/€/£）与「元」后缀、百分号转小数
+/// （85% -> 0.85）、全角数字与标点、会计括号负数（(1,200) -> -1200）、
+/// 正负号。普通数字也接受，整数部分去掉前导零，小数位原样保留
+/// （199.00 仍是 199.00）。不做浮点运算，结果精确可预测。
+pub fn normalize_number(raw : String) -> String? {
+  let (half, _) = to_halfwidth(trim(raw))
+  let mut s = trim(half)
+  if s == "" {
+    return None
+  }
+  let mut negative = false
+  // 会计括号负数：(1,200) 表示 -1200
+  let chars0 = chars_of(s)
+  if chars0.length() >= 2 && chars0[0] == '(' &&
+    chars0[chars0.length() - 1] == ')' {
+    negative = true
+    s = trim(substring(s, 1, chars0.length() - 1))
+  }
+  // 符号与货币符号两种顺序都认：-¥100 与 ¥-100
+  for _ in 0..<2 {
+    let chars = chars_of(s)
+    if chars.length() == 0 {
+      return None
+    }
+    if chars[0] == '+' {
+      s = trim(substring(s, 1, chars.length()))
+    } else if chars[0] == '-' {
+      negative = true
+      s = trim(substring(s, 1, chars.length()))
+    } else if is_currency_symbol(chars[0]) {
+      s = trim(substring(s, 1, chars.length()))
+    } else {
+      break
+    }
+  }
+  // 「元」后缀
+  let chars1 = chars_of(s)
+  if chars1.length() > 0 && chars1[chars1.length() - 1] == '元' {
+    s = trim(substring(s, 0, chars1.length() - 1))
+  }
+  // 百分号后缀
+  let mut percent = false
+  let chars2 = chars_of(s)
+  if chars2.length() > 0 && chars2[chars2.length() - 1] == '%' {
+    percent = true
+    s = trim(substring(s, 0, chars2.length() - 1))
+  }
+  if s == "" {
+    return None
+  }
+  // 整数与小数部分
+  let dot_parts = split_by(s, '.')
+  if dot_parts.length() > 2 {
+    return None
+  }
+  let int_raw = dot_parts[0]
+  let mut frac_part = ""
+  if dot_parts.length() == 2 {
+    frac_part = dot_parts[1]
+    if !all_digits(frac_part) {
+      return None
+    }
+  }
+  // 千分位分组校验：首组 1-3 位，其余每组恰好 3 位
+  let groups = split_by(int_raw, ',')
+  let mut int_digits = ""
+  for i in 0..<groups.length() {
+    let group = groups[i]
+    if groups.length() > 1 {
+      let len = group.length()
+      if i == 0 {
+        if len < 1 || len > 3 {
+          return None
+        }
+      } else if len != 3 {
+        return None
+      }
+    }
+    if group != "" && !all_digits(group) {
+      return None
+    }
+    int_digits = int_digits + group
+  }
+  if int_digits == "" {
+    // 只认 .5 这种写法；纯符号或空串不认
+    if frac_part == "" {
+      return None
+    }
+    int_digits = "0"
+  }
+  let mut int_part = strip_leading_zeros(int_digits)
+  if percent {
+    let (pi, pf) = percent_to_fraction(int_part, frac_part)
+    int_part = pi
+    frac_part = pf
+  }
+  let is_zero = int_part == "0" &&
+    (frac_part == "" || strip_leading_zeros(frac_part) == "0")
+  let sign = if negative && !is_zero { "-" } else { "" }
+  if frac_part == "" {
+    Some("\{sign}\{int_part}")
+  } else {
+    Some("\{sign}\{int_part}.\{frac_part}")
+  }
+}
+
+///|
+/// 表头是否暗示这一列是数值：金额/价格/数量/成绩/率等中英文关键词。
+fn header_looks_like_number(header : String) -> Bool {
+  let lower = lower_ascii(header)
+  for hint in [
+    "amount", "price", "cost", "total", "qty", "quantity", "score",
+    "rate", "percent", "fee", "salary", "revenue",
+  ] {
+    if contains_sub(lower, hint) {
+      return true
+    }
+  }
+  for hint in [
+    "金额", "价格", "费用", "数量", "分数", "成绩", "总价", "单价",
+    "收入", "支出", "率", "%",
+  ] {
+    if contains_sub(header, hint) {
+      return true
+    }
+  }
+  false
+}
+
 // ---------- 清洗流水线 ----------
 
 ///|
@@ -498,6 +745,7 @@ pub fn clean_csv(input : String, has_header~ : Bool = true) -> CleanResult {
         empty_rows_removed: empty_removed,
         duplicates_removed: 0,
         dates_normalized: 0,
+        numbers_normalized: 0,
         flagged: [],
       },
     }
@@ -556,6 +804,29 @@ pub fn clean_csv(input : String, has_header~ : Bool = true) -> CleanResult {
       date_columns.push(parseable > 0 && parseable * 2 >= non_empty)
     }
   }
+  // 判定数值列：表头暗示，或非空单元格至少一半是数值写法。
+  // 日期列不参与数值规范化（20260102 是日期不是数量）。
+  let number_columns : Array[Bool] = []
+  for col in 0..<header.length() {
+    if date_columns[col] {
+      number_columns.push(false)
+    } else if header_looks_like_number(header[col]) {
+      number_columns.push(true)
+    } else {
+      let mut non_empty = 0
+      let mut parseable = 0
+      for row in rows {
+        if col < row.cells.length() && row.cells[col] != "" {
+          non_empty += 1
+          match normalize_number(row.cells[col]) {
+            Some(_) => parseable += 1
+            None => ()
+          }
+        }
+      }
+      number_columns.push(parseable > 0 && parseable * 2 >= non_empty)
+    }
+  }
   // 统一日期格式；解析不了的先原样保留，去重后再标记
   let mut dates_normalized = 0
   for row in rows {
@@ -566,6 +837,25 @@ pub fn clean_csv(input : String, has_header~ : Bool = true) -> CleanResult {
             if iso != row.cells[col] {
               row.cells[col] = iso
               dates_normalized += 1
+            }
+          None => ()
+        }
+      }
+    }
+  }
+  // 规范化数值：只动带装饰的写法（千分位/货币/百分号/全角），
+  // 普通数字与编号原样保留。放在去重之前，这样 ¥1,200 与 1200
+  // 这种只是写法不同的行也能被识别为重复。
+  let mut numbers_normalized = 0
+  for row in rows {
+    for col in 0..<header.length() {
+      if number_columns[col] && col < row.cells.length() &&
+        row.cells[col] != "" && has_number_decoration(row.cells[col]) {
+        match normalize_number(row.cells[col]) {
+          Some(value) =>
+            if value != row.cells[col] {
+              row.cells[col] = value
+              numbers_normalized += 1
             }
           None => ()
         }
@@ -620,6 +910,7 @@ pub fn clean_csv(input : String, has_header~ : Bool = true) -> CleanResult {
       empty_rows_removed: empty_removed,
       duplicates_removed,
       dates_normalized,
+      numbers_normalized,
       flagged,
     },
   }
@@ -651,6 +942,9 @@ pub fn render_report(report : Report) -> String {
     "  日期统一为 ISO：\{report.dates_normalized} 个单元格\n",
   )
   sb.write_string(
+    "  数值规范化：\{report.numbers_normalized} 个单元格\n",
+  )
+  sb.write_string(
     "  标记的问题日期：\{report.flagged.length()} 个（原样保留，未删除）\n",
   )
   for cell in report.flagged {
@@ -675,6 +969,7 @@ pub fn render_report_markdown(report : Report) -> String {
   sb.write_string("| 删除空行 | \{report.empty_rows_removed} |\n")
   sb.write_string("| 删除重复行 | \{report.duplicates_removed} |\n")
   sb.write_string("| 日期统一为 ISO（单元格） | \{report.dates_normalized} |\n")
+  sb.write_string("| 数值规范化（单元格） | \{report.numbers_normalized} |\n")
   sb.write_string(
     "| 标记的问题日期（原样保留） | \{report.flagged.length()} |\n",
   )
